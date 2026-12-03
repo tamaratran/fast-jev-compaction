@@ -48,6 +48,7 @@ The plugin declares these `userConfig` values in
 
 | Option | Default |
 | --- | ---: |
+| `mode` | `jev` |
 | `keepThreshold` | `0.5` |
 | `preserveRecentMessages` | `6` |
 | `compactAtPercent` | `60` |
@@ -60,6 +61,8 @@ The plugin declares these `userConfig` values in
 The TypeSafe key can be supplied as the sensitive `apiKey` plugin option or
 through `TYPESAFE_API_KEY`. The environment variable is the recommended
 development setup.
+
+`mode: "local"` skips Jev: every unpinned tool call is dropped with its result, with no key and no request.
 
 Every option except `apiKey`, `compactAtPercent`, `minReductionRatio` and
 `model` is passed straight to the library; see the root README for what they

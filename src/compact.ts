@@ -57,11 +57,11 @@ export function questionsFor(call: ToolCall): JevQuestions {
   return {
     [`call_${call.id}`]: {
       type: 'noul',
-      instructions: `Tool call ${call.id} (${call.tool}) should stay in the history: knowing this call was made, with its input, still matters for what the assistant does next`,
+      instructions: `The assistant's next steps depend on tool call ${call.id} (${call.tool}): what it did or what it found is still relevant to the open task`,
     },
     [`result_${call.id}`]: {
       type: 'noul',
-      instructions: `The full output of tool call ${call.id} (${call.tool}, ${call.resultChars} chars) should stay in the history verbatim: the assistant still needs its contents and re-running the tool would not do`,
+      instructions: `The assistant will need exact details from the output of tool call ${call.id} (${call.tool}, ${call.resultChars} chars), such as values, paths, errors or ids, that later messages do not restate`,
     },
   };
 }
@@ -263,7 +263,6 @@ export async function compact(
   const resolved = resolveOptions(options);
   const calls = collectToolCalls(messages, resolved.preserveRecentMessages);
   const candidates = calls.filter((call) => !call.pinned);
-  const charsBefore = messages.reduce((sum, message) => sum + messageChars(message), 0);
 
   let fitted: { tokens: number; stage: string } = { tokens: 0, stage: '' };
   let batches: ToolCall[][] = [];
@@ -281,6 +280,28 @@ export async function compact(
   const decisions = calls.map((call) =>
     decideCall(call, answers.get(call.id) ?? { keepCall: 1, keepResult: 1 }, resolved),
   );
+  return buildResult(messages, calls, decisions, resolved, fitted, batches.length, started);
+}
+
+/** Drops every unpinned call with its result, without asking Jev. */
+export function compactLocal(messages: readonly Message[], options: CompactOptions = {}): CompactResult {
+  const started = Date.now();
+  const resolved = resolveOptions(options);
+  const calls = collectToolCalls(messages, resolved.preserveRecentMessages);
+  const decisions = calls.map((call) => decideCall(call, { keepCall: 0, keepResult: 0 }, resolved));
+  return buildResult(messages, calls, decisions, resolved, { tokens: 0, stage: '' }, 0, started);
+}
+
+function buildResult(
+  messages: readonly Message[],
+  calls: readonly ToolCall[],
+  decisions: CallDecision[],
+  resolved: ResolvedCompactOptions,
+  fitted: { tokens: number; stage: string },
+  requests: number,
+  started: number,
+): CompactResult {
+  const charsBefore = messages.reduce((sum, message) => sum + messageChars(message), 0);
   const kept = applyDecisions(
     messages,
     decisions,
@@ -302,7 +323,7 @@ export async function compact(
       pinned: count(decisions, 'pinned'),
       stateTokens: fitted.tokens,
       stateStage: fitted.stage,
-      requests: batches.length,
+      requests,
       ms: Date.now() - started,
     },
   };
