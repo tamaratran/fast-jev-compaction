@@ -8,7 +8,7 @@ import type {
   TurnCompleteInput,
 } from 'claude-code';
 
-import { compact, reductionRatio, resolveOptions } from '../src/compact.js';
+import { compact, compactLocal, reductionRatio, resolveOptions } from '../src/compact.js';
 import { buildJevRequest, DEFAULT_MODEL, parseJevResponse } from '../src/request.js';
 import type {
   CompactOptions,
@@ -20,6 +20,7 @@ import type {
 } from '../src/types.js';
 
 const HOOK_DEFAULTS = {
+  mode: 'jev' as const,
   compactAtPercent: 60,
   minReductionRatio: 0.25,
   model: DEFAULT_MODEL,
@@ -42,6 +43,7 @@ export type HookFetch = (url: string, init?: HookFetchInit) => Promise<HookFetch
 
 export type HookConfig = CompactOptions & {
   apiKey?: string;
+  mode: 'jev' | 'local';
   compactAtPercent: number;
   minReductionRatio: number;
   model: string;
@@ -72,6 +74,7 @@ export function resolveHookConfig(options: PluginOptions): HookConfig {
   }
   const config: HookConfig = {
     ...numbers,
+    mode: optionString(options, 'mode') === 'local' ? 'local' : HOOK_DEFAULTS.mode,
     compactAtPercent: optionNumber(options, 'compactAtPercent', HOOK_DEFAULTS.compactAtPercent),
     minReductionRatio: optionNumber(
       options,
@@ -172,6 +175,14 @@ export async function compactSession(
   return { result, messages: toSessionMessages(messages, result.messages) };
 }
 
+export function compactSessionLocal(
+  messages: readonly SessionMessage[],
+  config: HookConfig,
+): SessionCompaction {
+  const result = compactLocal(messages, config);
+  return { result, messages: toSessionMessages(messages, result.messages) };
+}
+
 function percent(ratio: number): string {
   return `${Math.round(ratio * 100)}%`;
 }
@@ -184,9 +195,11 @@ export function summarize(result: CompactResult): string {
     stats.callsDropped > 0 ? `${stats.callsDropped} call_dropped` : '',
     stats.pinned > 0 ? `${stats.pinned} pinned` : '',
   ].filter(Boolean);
-  return `${percent(reductionRatio(result))} reduction; ${
-    parts.join(', ') || 'no tool calls'
-  }; state ~${stats.stateTokens} tokens (${stats.stateStage}) in ${stats.requests} request(s)`;
+  const jev =
+    stats.requests === 0
+      ? 'no Jev request'
+      : `state ~${stats.stateTokens} tokens (${stats.stateStage}) in ${stats.requests} request(s)`;
+  return `${percent(reductionRatio(result))} reduction; ${parts.join(', ') || 'no tool calls'}; ${jev}`;
 }
 
 const UI_LOG_MAX_CHARS = 4096;
@@ -262,16 +275,22 @@ export const register: Register = (on: On, options: PluginOptions) => {
 
   on('session.compact', async ($, event, next) => {
     try {
-      const config = { ...configured, apiKey: await getApiKey($, configured) };
-      const { result, messages } = await compactSession(event.messages, config, async (url, init) => {
-        const response = await $.http.fetch(url, init);
-        return { status: response.status, ok: response.ok, text: response.text };
-      });
-      for (const line of decisionLogLines(result)) $.ui.log(line);
-      if (reductionRatio(result) < config.minReductionRatio) {
+      const { result, messages } =
+        configured.mode === 'local'
+          ? compactSessionLocal(event.messages, configured)
+          : await compactSession(
+              event.messages,
+              { ...configured, apiKey: await getApiKey($, configured) },
+              async (url, init) => {
+                const response = await $.http.fetch(url, init);
+                return { status: response.status, ok: response.ok, text: response.text };
+              },
+            );
+      if (configured.mode !== 'local') for (const line of decisionLogLines(result)) $.ui.log(line);
+      if (reductionRatio(result) < configured.minReductionRatio) {
         notify(
           $,
-          `fallback to built-in summary (below ${percent(config.minReductionRatio)} minimum: ${summarize(result)})`,
+          `fallback to built-in summary (below ${percent(configured.minReductionRatio)} minimum: ${summarize(result)})`,
         );
         return next(event);
       }

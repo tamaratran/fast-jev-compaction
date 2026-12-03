@@ -3,6 +3,7 @@ import {
   compactSession,
   decisionLog,
   decisionLogLines,
+  register,
   resolveHookConfig,
   summarize,
   toSessionMessages,
@@ -53,7 +54,7 @@ function jevFetch(answer: (name: string) => number, bodies: string[] = []) {
 
 describe('hook config', () => {
   it('reads userConfig values and falls back to defaults', () => {
-    expect(resolveHookConfig({})).toEqual({ compactAtPercent: 60, minReductionRatio: 0.25, model: 'jev-latest' });
+    expect(resolveHookConfig({})).toEqual({ mode: 'jev', compactAtPercent: 60, minReductionRatio: 0.25, model: 'jev-latest' });
     expect(
       resolveHookConfig({ apiKey: 'k', keepThreshold: 0.3, maxStateTokens: 1000, model: 'jev-x', goal: 'g', compactAtPercent: 'no' }),
     ).toEqual({
@@ -62,6 +63,7 @@ describe('hook config', () => {
       maxStateTokens: 1000,
       model: 'jev-x',
       goal: 'g',
+      mode: 'jev',
       compactAtPercent: 60,
       minReductionRatio: 0.25,
     });
@@ -145,5 +147,28 @@ describe('compactSession', () => {
     await expect(
       compactSession(transcript(), { ...config, apiKey: 'k' }, async () => ({ status: 500, ok: false, text: 'x' })),
     ).rejects.toThrow(/500/);
+  });
+});
+
+describe('local mode', () => {
+  it('compacts through the session.compact hook without a key or a request', async () => {
+    const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>();
+    const on = (name: string, handler: (...args: unknown[]) => Promise<unknown>) => handlers.set(name, handler);
+    register(on as never, { mode: 'local', preserveRecentMessages: 1 });
+    const fail = (what: string) => async () => {
+      throw new Error(what);
+    };
+    const logs: string[] = [];
+    const $ = {
+      env: { get: fail('read the key') },
+      settings: { read: fail('read settings') },
+      http: { fetch: fail('sent a request') },
+      ui: { log: (text: string) => logs.push(text), toast: () => {} },
+    };
+    const out = (await handlers.get('session.compact')!($, { messages: transcript() }, fail('fell back'))) as {
+      messages: SessionMessage[];
+    };
+    expect(out.messages.map((m) => m.handle)).toEqual(['h-0', 'h-5', 'h-6']);
+    expect(logs.at(-1)).toMatch(/^kept 3\/7 messages, no summary \(\d+% reduction; 2 call_dropped; no Jev request\)$/);
   });
 });

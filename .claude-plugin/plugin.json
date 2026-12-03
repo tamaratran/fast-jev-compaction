@@ -1,9 +1,15 @@
 {
   "name": "fast-jev-compaction",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Verbatim Jev-guided compaction for Claude Code sessions.",
   "license": "MIT",
   "userConfig": {
+    "mode": {
+      "type": "string",
+      "title": "Mode",
+      "description": "jev asks Jev which tool calls to keep. local drops every unpinned tool call and its result with no API call.",
+      "default": "jev"
+    },
     "apiKey": {
       "type": "string",
       "title": "TypeSafe API key",
