@@ -4,6 +4,7 @@ import {
   decisionLog,
   decisionLogLines,
   resolveHookConfig,
+  resolveRoute,
   summarize,
   toSessionMessages,
 } from '../hooks/fast-jev.ts';
@@ -65,6 +66,38 @@ describe('hook config', () => {
       compactAtPercent: 60,
       minReductionRatio: 0.25,
     });
+  });
+});
+
+describe('route resolution', () => {
+  function env(processEnv: Record<string, string>, settingsEnv: Record<string, string> = {}) {
+    return {
+      env: { get: async (name: string) => processEnv[name] },
+      settings: { read: async () => ({ env: settingsEnv }) },
+    };
+  }
+  const config = resolveHookConfig({});
+
+  it('prefers the apiKey option, then JEV_PORTKEY_API_KEY, then TYPESAFE_API_KEY', async () => {
+    const all = { JEV_PORTKEY_API_KEY: 'pk', TYPESAFE_API_KEY: 'ts' };
+    expect(await resolveRoute(env(all), { ...config, apiKey: 'opt' })).toEqual({
+      apiKey: 'opt',
+      transport: 'typesafe',
+      baseUrl: undefined,
+    });
+    expect(await resolveRoute(env(all), config)).toEqual({ apiKey: 'pk', transport: 'portkey', baseUrl: undefined });
+    expect(await resolveRoute(env({ TYPESAFE_API_KEY: 'ts' }), config)).toEqual({
+      apiKey: 'ts',
+      transport: 'typesafe',
+      baseUrl: undefined,
+    });
+    expect(await resolveRoute(env({}), config)).toEqual({ apiKey: undefined, transport: 'typesafe', baseUrl: undefined });
+  });
+
+  it('falls back to settings.json env and reads JEV_BASE_URL', async () => {
+    expect(
+      await resolveRoute(env({ JEV_BASE_URL: 'https://gw.example/d' }, { JEV_PORTKEY_API_KEY: 'pk' }), config),
+    ).toEqual({ apiKey: 'pk', transport: 'portkey', baseUrl: 'https://gw.example/d' });
   });
 });
 
@@ -137,6 +170,19 @@ describe('compactSession', () => {
     ]);
     expect(lines.every((line) => line.length <= 60)).toBe(true);
     expect(decisionLogLines({ ...output, decisions: [] })).toEqual(['decisions: (none)']);
+  });
+
+  it('sends Portkey headers to the Portkey endpoint when routed through Portkey', async () => {
+    const seen: { url: string; headers?: Record<string, string> }[] = [];
+    const fetchFn = jevFetch(() => 0.1);
+    const config = { ...resolveHookConfig({ preserveRecentMessages: 1 }), apiKey: 'pk', transport: 'portkey' as const };
+    await compactSession(transcript(), config, async (url, init) => {
+      seen.push({ url, headers: init?.headers });
+      return fetchFn(url, init);
+    });
+    expect(seen[0]?.url).toBe('https://api.portkey.ai/v1/decisions');
+    expect(seen[0]?.headers).toMatchObject({ 'x-portkey-api-key': 'pk', 'x-portkey-provider': 'typesafe' });
+    expect(seen[0]?.headers?.authorization).toBeUndefined();
   });
 
   it('throws on a missing key and on failed requests so the hook falls back', async () => {

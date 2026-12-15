@@ -236,38 +236,34 @@ export function decisionLogLines(
   );
 }
 
-type EnvAccess = {
+export type EnvAccess = {
   env: { get: (name: string) => Promise<string | undefined> };
   settings: { read: () => Promise<Readonly<Record<string, unknown>>> };
 };
 
-/** Reads a variable from the process environment, then from settings.json `env`. */
-async function readEnv($: EnvAccess, name: string): Promise<string | undefined> {
-  const fromEnv = await $.env.get(name);
-  if (fromEnv) return fromEnv;
-  const settings = await $.settings.read();
-  const env = settings['env'];
-  if (env && typeof env === 'object') {
-    const value = (env as Record<string, unknown>)[name];
-    if (typeof value === 'string' && value) return value;
-  }
-  return undefined;
-}
-
 /**
  * Resolves the key and route: the `apiKey` option or `TYPESAFE_API_KEY` call
  * TypeSafe directly; `JEV_PORTKEY_API_KEY` routes through Portkey. `JEV_BASE_URL`
- * overrides the endpoint either way.
+ * overrides the endpoint either way. Each variable is read from the process
+ * environment, then from settings.json `env`. (`$.env.get` takes literal names
+ * so the engine can list what the module reads.)
  */
-async function resolveRoute(
+export async function resolveRoute(
   $: EnvAccess,
   config: HookConfig,
 ): Promise<Pick<HookConfig, 'apiKey' | 'transport' | 'baseUrl'>> {
-  const baseUrl = await readEnv($, 'JEV_BASE_URL');
+  const settingsEnv = (await $.settings.read())['env'];
+  const fromSettings = (name: string): string | undefined => {
+    if (!settingsEnv || typeof settingsEnv !== 'object') return undefined;
+    const value = (settingsEnv as Record<string, unknown>)[name];
+    return typeof value === 'string' && value ? value : undefined;
+  };
+  const baseUrl = (await $.env.get('JEV_BASE_URL')) || fromSettings('JEV_BASE_URL');
   if (config.apiKey) return { apiKey: config.apiKey, transport: 'typesafe', baseUrl };
-  const portkeyKey = await readEnv($, 'JEV_PORTKEY_API_KEY');
+  const portkeyKey = (await $.env.get('JEV_PORTKEY_API_KEY')) || fromSettings('JEV_PORTKEY_API_KEY');
   if (portkeyKey) return { apiKey: portkeyKey, transport: 'portkey', baseUrl };
-  return { apiKey: await readEnv($, 'TYPESAFE_API_KEY'), transport: 'typesafe', baseUrl };
+  const typesafeKey = (await $.env.get('TYPESAFE_API_KEY')) || fromSettings('TYPESAFE_API_KEY');
+  return { apiKey: typesafeKey, transport: 'typesafe', baseUrl };
 }
 
 function notify(

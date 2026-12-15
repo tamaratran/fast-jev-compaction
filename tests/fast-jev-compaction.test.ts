@@ -403,6 +403,20 @@ describe('HTTP client', () => {
     });
   });
 
+  it('builds a Portkey request and honours a base URL override', () => {
+    const request = buildJevRequest({ apiKey: 'pk', transport: 'portkey' }, { a: 1 }, {});
+    expect(request.url).toBe('https://api.portkey.ai/v1/decisions');
+    expect(request.headers).toEqual({
+      'x-portkey-api-key': 'pk',
+      'x-portkey-provider': 'typesafe',
+      'content-type': 'application/json',
+    });
+    expect(
+      buildJevRequest({ apiKey: 'pk', transport: 'portkey', baseUrl: 'https://gw.example/d' }, {}, {}).url,
+    ).toBe('https://gw.example/d');
+    expect(buildJevRequest({ apiKey: 'k', baseUrl: 'https://ts.example' }, {}, {}).url).toBe('https://ts.example');
+  });
+
   it('rejects failed and malformed responses', () => {
     expect(() => parseJevResponse(500, false, 'boom')).toThrow(/500/);
     expect(() => parseJevResponse(200, true, 'not json')).toThrow(/malformed/);

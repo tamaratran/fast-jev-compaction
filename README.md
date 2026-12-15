@@ -152,6 +152,14 @@ claude plugin install fast-jev-compaction@fast-jev-compaction
 
 The install prompts for the plugin options (API key, thresholds, `truncateHeadChars`,
 …); leave them at their defaults to use `TYPESAFE_API_KEY` from the environment.
+
+To reach Jev through a [Portkey](https://portkey.ai) gateway instead of calling
+TypeSafe directly, set `JEV_PORTKEY_API_KEY` (in the environment or the same
+settings `env` block). Requests then go to `https://api.portkey.ai/v1/decisions`
+with `x-portkey-api-key` / `x-portkey-provider: typesafe` headers. The `apiKey`
+option still wins if set, then `JEV_PORTKEY_API_KEY`, then `TYPESAFE_API_KEY`.
+`JEV_BASE_URL` overrides the endpoint for either route.
+
 Restart Claude Code or run `/reload-plugins`. From then on `/compact` (and
 auto-compaction) goes through Jev: the toast reads
 `fast-jev-compaction: kept N/M messages, no summary (…)` when the pruned history
