@@ -59,7 +59,11 @@ The plugin declares these `userConfig` values in
 
 The TypeSafe key can be supplied as the sensitive `apiKey` plugin option or
 through `TYPESAFE_API_KEY`. The environment variable is the recommended
-development setup.
+development setup. Set `JEV_PORTKEY_API_KEY` instead to route through a
+Portkey gateway (`x-portkey-provider: typesafe`); precedence is `apiKey`, then
+`JEV_PORTKEY_API_KEY`, then `TYPESAFE_API_KEY`. `JEV_BASE_URL` overrides the
+endpoint for either route. Both variables are also read from the settings
+`env` block.
 
 Every option except `apiKey`, `compactAtPercent`, `minReductionRatio` and
 `model` is passed straight to the library; see the root README for what they

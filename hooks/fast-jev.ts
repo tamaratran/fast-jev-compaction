@@ -10,6 +10,7 @@ import type {
 
 import { compact, reductionRatio, resolveOptions } from '../src/compact.js';
 import { buildJevRequest, DEFAULT_MODEL, parseJevResponse } from '../src/request.js';
+import type { JevTransport } from '../src/request.js';
 import type {
   CompactOptions,
   CompactResult,
@@ -42,6 +43,8 @@ export type HookFetch = (url: string, init?: HookFetchInit) => Promise<HookFetch
 
 export type HookConfig = CompactOptions & {
   apiKey?: string;
+  transport?: JevTransport;
+  baseUrl?: string;
   compactAtPercent: number;
   minReductionRatio: number;
   model: string;
@@ -88,10 +91,15 @@ export function resolveHookConfig(options: PluginOptions): HookConfig {
 }
 
 /** A `JevAsker` over the engine's `$.http.fetch`. */
-export function jevAsker(fetchFn: HookFetch, apiKey: string, model: string): JevAsker {
+export function jevAsker(
+  fetchFn: HookFetch,
+  apiKey: string,
+  model: string,
+  route: { transport?: JevTransport; baseUrl?: string } = {},
+): JevAsker {
   return {
     async ask(state, questions) {
-      const request = buildJevRequest({ apiKey, model }, state, questions);
+      const request = buildJevRequest({ apiKey, model, ...route }, state, questions);
       const response = await fetchFn(request.url, {
         method: request.method,
         headers: request.headers,
@@ -167,8 +175,12 @@ export async function compactSession(
   config: HookConfig,
   fetchFn: HookFetch,
 ): Promise<SessionCompaction> {
-  if (!config.apiKey) throw new Error('TYPESAFE_API_KEY is not configured');
-  const result = await compact(messages, jevAsker(fetchFn, config.apiKey, config.model), config);
+  if (!config.apiKey) throw new Error('TYPESAFE_API_KEY or JEV_PORTKEY_API_KEY is not configured');
+  const asker = jevAsker(fetchFn, config.apiKey, config.model, {
+    transport: config.transport,
+    baseUrl: config.baseUrl,
+  });
+  const result = await compact(messages, asker, config);
   return { result, messages: toSessionMessages(messages, result.messages) };
 }
 
@@ -224,23 +236,34 @@ export function decisionLogLines(
   );
 }
 
-async function getApiKey(
-  $: {
-    env: { get: (name: string) => Promise<string | undefined> };
-    settings: { read: () => Promise<Readonly<Record<string, unknown>>> };
-  },
+export type EnvAccess = {
+  env: { get: (name: string) => Promise<string | undefined> };
+  settings: { read: () => Promise<Readonly<Record<string, unknown>>> };
+};
+
+/**
+ * Resolves the key and route: the `apiKey` option or `TYPESAFE_API_KEY` call
+ * TypeSafe directly; `JEV_PORTKEY_API_KEY` routes through Portkey. `JEV_BASE_URL`
+ * overrides the endpoint either way. Each variable is read from the process
+ * environment, then from settings.json `env`. (`$.env.get` takes literal names
+ * so the engine can list what the module reads.)
+ */
+export async function resolveRoute(
+  $: EnvAccess,
   config: HookConfig,
-): Promise<string | undefined> {
-  if (config.apiKey) return config.apiKey;
-  const fromEnv = await $.env.get('TYPESAFE_API_KEY');
-  if (fromEnv) return fromEnv;
-  const settings = await $.settings.read();
-  const env = settings['env'];
-  if (env && typeof env === 'object') {
-    const value = (env as Record<string, unknown>)['TYPESAFE_API_KEY'];
-    if (typeof value === 'string' && value) return value;
-  }
-  return undefined;
+): Promise<Pick<HookConfig, 'apiKey' | 'transport' | 'baseUrl'>> {
+  const settingsEnv = (await $.settings.read())['env'];
+  const fromSettings = (name: string): string | undefined => {
+    if (!settingsEnv || typeof settingsEnv !== 'object') return undefined;
+    const value = (settingsEnv as Record<string, unknown>)[name];
+    return typeof value === 'string' && value ? value : undefined;
+  };
+  const baseUrl = (await $.env.get('JEV_BASE_URL')) || fromSettings('JEV_BASE_URL');
+  if (config.apiKey) return { apiKey: config.apiKey, transport: 'typesafe', baseUrl };
+  const portkeyKey = (await $.env.get('JEV_PORTKEY_API_KEY')) || fromSettings('JEV_PORTKEY_API_KEY');
+  if (portkeyKey) return { apiKey: portkeyKey, transport: 'portkey', baseUrl };
+  const typesafeKey = (await $.env.get('TYPESAFE_API_KEY')) || fromSettings('TYPESAFE_API_KEY');
+  return { apiKey: typesafeKey, transport: 'typesafe', baseUrl };
 }
 
 function notify(
@@ -262,7 +285,7 @@ export const register: Register = (on: On, options: PluginOptions) => {
 
   on('session.compact', async ($, event, next) => {
     try {
-      const config = { ...configured, apiKey: await getApiKey($, configured) };
+      const config = { ...configured, ...(await resolveRoute($, configured)) };
       const { result, messages } = await compactSession(event.messages, config, async (url, init) => {
         const response = await $.http.fetch(url, init);
         return { status: response.status, ok: response.ok, text: response.text };

@@ -2,6 +2,10 @@ import type { JevAnswer, JevQuestions, JevResponse, JevState } from './types.js'
 
 export const SYSTEM_ONE_URL = 'https://api.typesafe.ai/v1/systemone';
 export const DEFAULT_MODEL = 'jev-latest';
+export const PORTKEY_DECISIONS_URL = 'https://api.portkey.ai/v1/decisions';
+
+/** How a Jev call authenticates: TypeSafe directly, or through a Portkey gateway. */
+export type JevTransport = 'typesafe' | 'portkey';
 
 export interface JevRequest {
   url: string;
@@ -16,17 +20,25 @@ export function buildJevRequest(
     apiKey: string;
     model?: string;
     baseUrl?: string;
+    transport?: JevTransport;
   },
   state: JevState,
   questions: JevQuestions,
 ): JevRequest {
+  const portkey = params.transport === 'portkey';
   return {
-    url: params.baseUrl ?? SYSTEM_ONE_URL,
+    url: params.baseUrl ?? (portkey ? PORTKEY_DECISIONS_URL : SYSTEM_ONE_URL),
     method: 'POST',
-    headers: {
-      authorization: `Bearer ${params.apiKey}`,
-      'content-type': 'application/json',
-    },
+    headers: portkey
+      ? {
+          'x-portkey-api-key': params.apiKey,
+          'x-portkey-provider': 'typesafe',
+          'content-type': 'application/json',
+        }
+      : {
+          authorization: `Bearer ${params.apiKey}`,
+          'content-type': 'application/json',
+        },
     body: JSON.stringify({
       model: params.model ?? DEFAULT_MODEL,
       state,
