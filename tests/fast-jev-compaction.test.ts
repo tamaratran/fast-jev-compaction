@@ -431,3 +431,23 @@ describe('HTTP client', () => {
     ).rejects.toThrow(/TYPESAFE_API_KEY/);
   });
 });
+
+describe('ToolSearch notice', () => {
+  const notice = 'Tool loaded.';
+  const call = { id: 't1', tool_use_id: 'a', tool: 'ToolSearch', input: {}, callIndex: 0, resultIndex: 1, resultChars: 2, isError: false, pinned: false };
+  const messages = [
+    { role: 'assistant' as const, text: '', toolUses: [{ tool_use_id: 'a', tool: 'ToolSearch', input: {} }] },
+    { role: 'user' as const, text: notice, toolUses: [], toolResults: [{ tool_use_id: 'a', text: 'ok' }] },
+    { role: 'user' as const, text: notice, toolUses: [] },
+    { role: 'user' as const, text: 'Tool loaded. Why do I see this?', toolUses: [] },
+  ];
+
+  it('never becomes a user message of its own', () => {
+    const decisions = [{ id: 't1', tool: 'ToolSearch', action: 'drop_call' as const, reason: 'call_dropped' as const, keepCall: 0, keepResult: 0 }];
+    expect(applyDecisions(messages, decisions, [call], 300).map((m) => m.text)).toEqual(['Tool loaded. Why do I see this?']);
+  });
+
+  it('stays beside a result that is kept', () => {
+    expect(applyDecisions(messages, [], [call], 300)).toEqual([messages[0], messages[1], messages[3]]);
+  });
+});
