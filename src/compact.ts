@@ -160,6 +160,11 @@ export function applyDecisions(
   }
   const kept: Message[] = [];
   for (const message of messages) {
+    // Claude Code writes this beside a ToolSearch result; nobody typed it. Left
+    // on its own it renders as a message the user sent, so drop those rows,
+    // including ones earlier compactions already wrote.
+    const isToolNotice = message.role === 'user' && message.text.trim() === 'Tool loaded.';
+    if (isToolNotice && message.toolUses.length === 0 && !message.toolResults?.length) continue;
     const touched =
       message.toolUses.some((tool) => actions.has(tool.tool_use_id)) ||
       (message.toolResults ?? []).some((result) => actions.has(result.tool_use_id));
@@ -214,10 +219,11 @@ export function applyDecisions(
       kept.push(message);
       continue;
     }
-    if (message.text.trim().length === 0 && toolUses.length === 0 && toolResults.length === 0) {
+    const text = isToolNotice ? '' : message.text;
+    if (text.trim().length === 0 && toolUses.length === 0 && toolResults.length === 0) {
       continue;
     }
-    const rebuilt: Message = { role: message.role, text: message.text, toolUses };
+    const rebuilt: Message = { role: message.role, text, toolUses };
     if (toolResults.length > 0) rebuilt.toolResults = toolResults;
     kept.push(rebuilt);
   }
